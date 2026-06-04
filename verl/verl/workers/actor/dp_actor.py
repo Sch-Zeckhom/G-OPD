@@ -531,7 +531,25 @@ class DataParallelPPOActor(BasePPOActor):
                             # Standard reverse KL: log(π_actor / π_ref) = log_prob_actor - log_prob_ref
                             reverse_kl = old_log_prob - model_inputs["ref_log_prob"]
                         advantages = (- (reverse_kl))
-                   
+
+                        # OPD-specific diagnostics (G-OPD / ExOPD)
+                        with torch.no_grad():
+                            _rk = torch.masked_select(reverse_kl, response_mask.bool())
+                            if _rk.numel() > 0:
+                                micro_batch_metrics["actor/opd_reverse_kl/mean"] = _rk.mean().item()
+                                micro_batch_metrics["actor/opd_reverse_kl/abs_mean"] = _rk.abs().mean().item()
+                                micro_batch_metrics["actor/opd_reverse_kl/std"] = _rk.std().item()
+                            if "base_log_prob" in model_inputs and "base_ref_log_prob" in model_inputs \
+                                    and not self.config.policy_loss.multi_teacher_distill:
+                                _rc = torch.masked_select(
+                                    model_inputs["ref_log_prob"] - model_inputs["base_log_prob"],
+                                    response_mask.bool(),
+                                )
+                                if _rc.numel() > 0:
+                                    micro_batch_metrics["actor/opd_reward_correction/mean"] = _rc.mean().item()
+                                    micro_batch_metrics["actor/opd_reward_correction/abs_mean"] = _rc.abs().mean().item()
+                            micro_batch_metrics["actor/opd_lambda_vals"] = float(self.config.policy_loss.lambda_vals)
+
                     # gpg -> verl.trainer.ppo.core_algos.compute_policy_loss_gpg
                     # clip_cov -> verl.trainer.ppo.core_algos.compute_policy_loss_clip_cov
                     policy_loss_fn = get_policy_loss_fn(loss_mode)
